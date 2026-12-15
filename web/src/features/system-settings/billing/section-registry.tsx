@@ -138,6 +138,11 @@ const BILLING_SECTIONS = [
           PayAddress: settings.PayAddress,
           EpayId: settings.EpayId,
           EpayKey: settings.EpayKey,
+          EpaySignType: settings['payment_setting.epay_sign_type'],
+          EpayMerchantPrivateKey:
+            settings['payment_setting.epay_merchant_private_key'],
+          EpayPlatformPublicKey:
+            settings['payment_setting.epay_platform_public_key'],
           Price: settings.Price,
           MinTopUp: settings.MinTopUp,
           CustomCallbackAddress: settings.CustomCallbackAddress,
@@ -154,13 +159,6 @@ const BILLING_SECTIONS = [
           CreemWebhookSecret: settings.CreemWebhookSecret,
           CreemTestMode: settings.CreemTestMode,
           CreemProducts: settings.CreemProducts,
-          OenEnabled: settings.OenEnabled ?? false,
-          OenApiToken: settings.OenApiToken ?? '',
-          OenMerchantID: settings.OenMerchantID ?? '',
-          OenTestMode: settings.OenTestMode ?? true,
-          OenUnitPriceTWD: settings.OenUnitPriceTWD ?? 0,
-          OenMinTopUp: settings.OenMinTopUp ?? 1,
-          OenUse3D: settings.OenUse3D ?? true,
         }}
         waffoDefaultValues={{
           WaffoEnabled: settings.WaffoEnabled ?? false,

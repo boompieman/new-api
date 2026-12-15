@@ -9,3 +9,8 @@ docs
 .gocache
 /web
 !THIRD-PARTY-LICENSES.md
+
+# Local upgrade evidence and pre-existing scratch data never enter the build.
+.cache
+work
+.env

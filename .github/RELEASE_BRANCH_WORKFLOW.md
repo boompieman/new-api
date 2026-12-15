@@ -44,4 +44,3 @@ Optional repository variables override the deployment defaults:
 - `GCP_REGION` (`asia-east1`)
 - `GCP_CLOUD_RUN_SERVICE` (`aimpowered-newapi`)
 - `GCP_ARTIFACT_REPOSITORY` (`cloud-run-images`)
-

@@ -1,7 +1,6 @@
 package controller
 
 import (
-	"math"
 	"strings"
 
 	"github.com/QuantumNous/new-api/setting"
@@ -45,24 +44,6 @@ func isCreemWebhookConfigured() bool {
 
 func isCreemWebhookEnabled() bool {
 	return isCreemTopUpEnabled() && isCreemWebhookConfigured()
-}
-
-func isOenTopUpEnabled() bool {
-	if !isPaymentComplianceConfirmed() || !setting.OenEnabled {
-		return false
-	}
-	return isOenWebhookConfigured() && setting.OenUnitPriceTWD > 0 &&
-		!math.IsNaN(setting.OenUnitPriceTWD) && !math.IsInf(setting.OenUnitPriceTWD, 0) &&
-		setting.OenMinTopUp > 0
-}
-
-func isOenWebhookConfigured() bool {
-	return strings.TrimSpace(setting.OenApiToken) != "" &&
-		strings.TrimSpace(setting.OenMerchantID) != ""
-}
-
-func isOenWebhookEnabled() bool {
-	return isOenWebhookConfigured()
 }
 
 func isWaffoTopUpEnabled() bool {
@@ -119,9 +100,14 @@ func isEpayTopUpEnabled() bool {
 }
 
 func isEpayWebhookConfigured() bool {
-	return strings.TrimSpace(operation_setting.PayAddress) != "" &&
-		strings.TrimSpace(operation_setting.EpayId) != "" &&
-		strings.TrimSpace(operation_setting.EpayKey) != ""
+	if strings.TrimSpace(operation_setting.PayAddress) == "" || strings.TrimSpace(operation_setting.EpayId) == "" {
+		return false
+	}
+	if paymentSetting := operation_setting.GetPaymentSetting(); paymentSetting.EpaySignType == operation_setting.EpaySignTypeRSA {
+		return strings.TrimSpace(paymentSetting.EpayMerchantPrivateKey) != "" &&
+			strings.TrimSpace(paymentSetting.EpayPlatformPublicKey) != ""
+	}
+	return strings.TrimSpace(operation_setting.EpayKey) != ""
 }
 
 func isEpayWebhookEnabled() bool {

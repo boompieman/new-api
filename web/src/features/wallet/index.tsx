@@ -16,6 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { useQuery } from '@tanstack/react-query'
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -23,6 +24,8 @@ import { SectionPageLayout } from '@/components/layout'
 import { useStatus } from '@/hooks/use-status'
 import { useSystemConfig } from '@/hooks/use-system-config'
 import { getSelf } from '@/lib/api'
+import { requireServerSuccess } from '@/lib/server-error-message'
+import { useAuthStore } from '@/stores/auth-store'
 
 import { AffiliateRewardsCard } from './components/affiliate-rewards-card'
 import { BillingHistoryDialog } from './components/dialogs/billing-history-dialog'
@@ -64,19 +67,32 @@ interface WalletProps {
 
 export function Wallet(props: WalletProps) {
   const { t } = useTranslation()
-  const [user, setUser] = useState<UserWalletData | null>(null)
-  const [userLoading, setUserLoading] = useState(true)
-  const [topupAmount, setTopupAmount] = useState(0)
+  const userId = useAuthStore((state) => state.auth.user?.id)
+  const {
+    data: user = null,
+    isPending: userLoading,
+    refetch,
+  } = useQuery({
+    queryKey: ['wallet', 'self', userId],
+    queryFn: async () =>
+      requireServerSuccess(await getSelf()).data as UserWalletData,
+    gcTime: 0,
+  })
+  const fetchUser = useCallback(async () => {
+    await refetch()
+  }, [refetch])
+  const [enteredAmount, setTopupAmount] = useState<number>()
   const [selectedPreset, setSelectedPreset] = useState<number | null>(null)
-  const [selectedPaymentMethod, setSelectedPaymentMethod] =
-    useState<PaymentMethod>()
-  const [selectedWaffoMethodIndex, setSelectedWaffoMethodIndex] = useState<
+  const [chosenMethod, setSelectedPaymentMethod] = useState<PaymentMethod>()
+  const [chosenWaffoIndex, setSelectedWaffoMethodIndex] = useState<
     number | null
   >(null)
   const [paymentLoading, setPaymentLoading] = useState<string | null>(null)
   const [confirmDialogOpen, setConfirmDialogOpen] = useState(false)
   const [transferDialogOpen, setTransferDialogOpen] = useState(false)
-  const [billingDialogOpen, setBillingDialogOpen] = useState(false)
+  const [billingDialogOpen, setBillingDialogOpen] = useState(
+    Boolean(props.initialShowHistory)
+  )
   const [redemptionCode, setRedemptionCode] = useState('')
   const [creemDialogOpen, setCreemDialogOpen] = useState(false)
   const [selectedCreemProduct, setSelectedCreemProduct] =
@@ -118,68 +134,46 @@ export function Wallet(props: WalletProps) {
     clearDetails: clearManualBankTransferDetails,
   } = useManualBankTransfer()
 
-  // Fetch and refresh user data
-  const fetchUser = useCallback(async () => {
-    try {
-      setUserLoading(true)
-      const response = await getSelf()
-      if (response.success && response.data) {
-        setUser(response.data as UserWalletData)
-      }
-    } catch (error) {
-      // eslint-disable-next-line no-console
-      console.error('Failed to fetch user data:', error)
-    } finally {
-      setUserLoading(false)
-    }
-  }, [])
-
-  useEffect(() => {
-    fetchUser()
-  }, [fetchUser])
-
   useEffect(() => {
     if (props.initialShowHistory) {
-      setBillingDialogOpen(true)
       window.history.replaceState({}, '', window.location.pathname)
     }
   }, [props.initialShowHistory])
 
-  // Initialize topup amount when topup info is loaded
-  const topupAmountInitializedRef = useRef(false)
-  useEffect(() => {
-    if (topupInfo && !topupAmountInitializedRef.current) {
-      topupAmountInitializedRef.current = true
-      const minTopup = getMinTopupAmount(topupInfo)
-      setTopupAmount(minTopup)
-
-      // Calculate initial payment amount with default payment type
-      const defaultPaymentType = getDefaultPaymentType(topupInfo)
-      calculatePaymentAmount(minTopup, defaultPaymentType)
-
-      const defaultPaymentMethod = topupInfo.pay_methods?.find(
-        (method) => method.type === defaultPaymentType
-      )
-      if (defaultPaymentMethod) {
-        setSelectedPaymentMethod(defaultPaymentMethod)
-      } else if (
-        defaultPaymentType === PAYMENT_TYPES.WAFFO &&
-        topupInfo.waffo_pay_methods?.[0]
-      ) {
-        setSelectedPaymentMethod({
-          name: topupInfo.waffo_pay_methods[0].name,
-          type: PAYMENT_TYPES.WAFFO,
-          icon: topupInfo.waffo_pay_methods[0].icon,
-        })
-        setSelectedWaffoMethodIndex(0)
+  const topupAmount = enteredAmount ?? getMinTopupAmount(topupInfo)
+  const defaultPaymentType = getDefaultPaymentType(topupInfo)
+  const defaultMethod = topupInfo?.pay_methods?.find(
+    (method) => method.type === defaultPaymentType
+  )
+  const firstWaffo = topupInfo?.waffo_pay_methods?.[0]
+  const useFirstWaffo =
+    !chosenMethod &&
+    !defaultMethod &&
+    defaultPaymentType === PAYMENT_TYPES.WAFFO &&
+    firstWaffo
+  const selectedPaymentMethod = useFirstWaffo
+    ? {
+        name: firstWaffo.name,
+        type: PAYMENT_TYPES.WAFFO,
+        icon: firstWaffo.icon,
       }
-    }
-  }, [topupInfo, calculatePaymentAmount])
+    : (chosenMethod ?? defaultMethod)
+  const selectedWaffoMethodIndex = useFirstWaffo ? 0 : chosenWaffoIndex
+
+  const initialQuoteRequested = useRef(false)
+  useEffect(() => {
+    if (!topupInfo || initialQuoteRequested.current) return
+    initialQuoteRequested.current = true
+    void calculatePaymentAmount(
+      getMinTopupAmount(topupInfo),
+      defaultPaymentType
+    )
+  }, [topupInfo, calculatePaymentAmount, defaultPaymentType])
 
   // Get current payment type (selected or default)
   const getCurrentPaymentType = useCallback(() => {
-    return selectedPaymentMethod?.type || getDefaultPaymentType(topupInfo)
-  }, [selectedPaymentMethod, topupInfo])
+    return selectedPaymentMethod?.type || defaultPaymentType
+  }, [selectedPaymentMethod?.type, defaultPaymentType])
 
   // Handle preset selection
   const handleSelectPreset = (preset: PresetAmount) => {

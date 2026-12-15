@@ -35,7 +35,11 @@ import {
 } from '@/components/ui/field'
 import { Spinner } from '@/components/ui/spinner'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
+import { useStatus } from '@/hooks/use-status'
 import dayjs from '@/lib/dayjs'
+import { handleServerError } from '@/lib/handle-server-error'
+import { ROLE } from '@/lib/roles'
+import { useAuthStore } from '@/stores/auth-store'
 
 import { exportUsageLogs } from '../../api'
 import {
@@ -62,6 +66,8 @@ const EXPORT_PRESETS: Array<{
 
 export function ExportLogsDialog(props: ExportLogsDialogProps) {
   const { t } = useTranslation()
+  const { status } = useStatus()
+  const role = useAuthStore((state) => state.auth.user?.role ?? ROLE.GUEST)
   const rangeLabelId = useId()
   const startTimeId = useId()
   const endTimeId = useId()
@@ -75,9 +81,31 @@ export function ExportLogsDialog(props: ExportLogsDialogProps) {
   const [rangeError, setRangeError] = useState<string | null>(null)
   const [exporting, setExporting] = useState(false)
 
+  const [openedAt, setOpenedAt] = useState(Date.now)
+  const maxDays = status?.log_max_range_days || 365
+  const exceedsRange =
+    startTime &&
+    endTime &&
+    Math.min(endTime.getTime(), openedAt) - startTime.getTime() >
+      maxDays * 86400000
+  const exportError =
+    rangeError ||
+    (exceedsRange
+      ? t('The time range cannot exceed {{days}} days', { days: maxDays })
+      : null)
+
+  if (
+    !props.isAdmin &&
+    role < ROLE.ADMIN &&
+    status?.log_export_enabled === false
+  ) {
+    return null
+  }
+
   const handleOpenChange = (nextOpen: boolean) => {
     if (exporting && !nextOpen) return
     if (nextOpen) {
+      setOpenedAt(Date.now())
       const fallbackRange = getDefaultTimeRange()
       setStartTime(
         typeof props.searchParams.startTime === 'number'
@@ -116,6 +144,7 @@ export function ExportLogsDialog(props: ExportLogsDialogProps) {
   }
 
   const handleExport = async () => {
+    if (exceedsRange) return
     if (!startTime || !endTime) {
       setRangeError(t('Select both start and end times.'))
       return
@@ -141,7 +170,10 @@ export function ExportLogsDialog(props: ExportLogsDialogProps) {
         searchParams: exportSearchParams,
         isAdmin: props.isAdmin,
       })
-      const blob = await exportUsageLogs(params, props.isAdmin)
+      const blob = await exportUsageLogs(
+        { ...params, p: undefined, page_size: undefined },
+        props.isAdmin
+      )
       const url = URL.createObjectURL(blob)
       const anchor = document.createElement('a')
       anchor.href = url
@@ -154,11 +186,7 @@ export function ExportLogsDialog(props: ExportLogsDialogProps) {
       toast.success(t('Usage logs exported.'))
       setOpen(false)
     } catch (error) {
-      toast.error(
-        error instanceof Error && error.message
-          ? error.message
-          : t('Failed to export logs.')
-      )
+      handleServerError(error, t('Failed to export logs.'))
     } finally {
       setExporting(false)
     }
@@ -197,7 +225,7 @@ export function ExportLogsDialog(props: ExportLogsDialogProps) {
           <Button
             type='button'
             onClick={() => void handleExport()}
-            disabled={exporting}
+            disabled={exporting || !!exportError}
           >
             {exporting ? (
               <Spinner data-icon='inline-start' />
@@ -232,12 +260,12 @@ export function ExportLogsDialog(props: ExportLogsDialogProps) {
           </ToggleGroup>
         </Field>
 
-        <Field data-invalid={rangeError != null}>
+        <Field data-invalid={exportError != null}>
           <FieldLabel htmlFor={startTimeId}>{t('Start Time')}</FieldLabel>
           <DateTimePicker
-            id={startTimeId}
+            triggerId={startTimeId}
             value={startTime}
-            ariaInvalid={rangeError != null}
+            ariaInvalid={exportError != null}
             onChange={(date) => {
               setStartTime(date)
               setPreset('custom')
@@ -247,12 +275,12 @@ export function ExportLogsDialog(props: ExportLogsDialogProps) {
           />
         </Field>
 
-        <Field data-invalid={rangeError != null}>
+        <Field data-invalid={exportError != null}>
           <FieldLabel htmlFor={endTimeId}>{t('End Time')}</FieldLabel>
           <DateTimePicker
-            id={endTimeId}
+            triggerId={endTimeId}
             value={endTime}
-            ariaInvalid={rangeError != null}
+            ariaInvalid={exportError != null}
             onChange={(date) => {
               setEndTime(date)
               setPreset('custom')
@@ -260,7 +288,7 @@ export function ExportLogsDialog(props: ExportLogsDialogProps) {
             }}
             placeholder={t('Select end time')}
           />
-          <FieldError>{rangeError}</FieldError>
+          <FieldError>{exportError}</FieldError>
         </Field>
 
         <Alert>

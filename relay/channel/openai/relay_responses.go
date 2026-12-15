@@ -14,9 +14,8 @@ import (
 	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/QuantumNous/new-api/service"
 
+	"github.com/MoeForge/moego/ojson"
 	"github.com/gin-gonic/gin"
-	"github.com/tidwall/gjson"
-	"github.com/tidwall/sjson"
 )
 
 func OaiResponsesHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Response) (*dto.Usage, *types.NewAPIError) {
@@ -56,13 +55,11 @@ func OaiResponsesHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http
 			info.CountBillableToolCall(dto.BuildInCallFunctionCall, output.Name)
 		}
 	}
+	info.ApplyVendorToolUsage(responseBody)
 
 	imageCounter := &relaycommon.ImageGenerationCallCounter{}
-	if !relaycommon.IsNonBillableResponsesStatus(responsesResponse.Status) {
-		for i := range responsesResponse.Output {
-			idx := i
-			imageCounter.Observe(&responsesResponse.Output[i], &idx)
-		}
+	for i := range responsesResponse.Output {
+		imageCounter.Observe(&responsesResponse.Output[i], &i)
 	}
 	imageCounter.Commit(info)
 
@@ -71,68 +68,71 @@ func OaiResponsesHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http
 
 func OaiResponsesStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Response) (*dto.Usage, *types.NewAPIError) {
 	if resp == nil || resp.Body == nil {
-		logger.LogError(c, "invalid response or response body")
+		logger.LogError(c, common.LogText("invalid response or response body"))
 		return nil, types.NewError(fmt.Errorf("invalid response"), types.ErrorCodeBadResponse)
 	}
 
 	defer service.CloseResponseBodyGracefully(resp)
 
 	accumulator := service.NewResponsesUsageAccumulator(info)
-	streamCommitted := false
-	var streamErr *types.NewAPIError
-	type pendingChunk struct {
+	// Hold only the two initial lifecycle events so an overloaded attempt
+	// can be retried without leaking its response ID to the caller.
+	type preludeEvent struct {
 		response dto.ResponsesStreamResponse
 		data     string
 	}
-	var pendingChunks []pendingChunk
+	var prelude []preludeEvent
+	var retryErr *types.NewAPIError
+	committed := false
 
 	helper.StreamScannerHandler(c, resp, info, func(data string, sr *helper.StreamResult) {
 
 		// 检查当前数据是否包含 completed 状态和 usage 信息
 		var streamResponse dto.ResponsesStreamResponse
 		if err := common.UnmarshalJsonStr(data, &streamResponse); err != nil {
-			logger.LogError(c, "failed to unmarshal stream response: "+err.Error())
+			logger.LogError(c, common.LogText("failed to unmarshal stream response: %s", err.Error()))
 			sr.Error(err)
 			return
 		}
 		if streamResponse.Response != nil {
 			data = string(rewriteSGLangResponsesCreatedAt(info, []byte(data), "response.created_at", streamResponse.Response.CreatedAt))
 		}
-		accumulator.Observe(&streamResponse)
-		if streamResponse.Type == "response.failed" && !streamCommitted {
-			if streamResponse.Response != nil {
-				if upstreamErr := streamResponse.Response.GetOpenAIError(); upstreamErr != nil {
-					code := fmt.Sprint(upstreamErr.Code)
-					if upstreamErr.Type == "service_unavailable_error" || code == "server_is_overloaded" {
-						streamErr = types.WithOpenAIError(*upstreamErr, http.StatusServiceUnavailable)
-						sr.Stop(streamErr)
-						return
-					}
+		accumulator.Observe(&streamResponse, common.StringToByteSlice(data))
+		if !committed {
+			if streamResponse.Type == "response.failed" && streamResponse.Response != nil {
+				upstream := streamResponse.Response.GetOpenAIError()
+				if upstream != nil && (upstream.Type == "service_unavailable_error" || fmt.Sprint(upstream.Code) == "server_is_overloaded") {
+					retryErr = types.WithOpenAIError(*upstream, http.StatusServiceUnavailable)
+					sr.Stop(retryErr)
+					return
 				}
 			}
-		}
-		if !streamCommitted && len(pendingChunks) < 2 && (streamResponse.Type == "response.created" || streamResponse.Type == "response.in_progress") {
-			pendingChunks = append(pendingChunks, pendingChunk{response: streamResponse, data: data})
-			return
-		}
-		if !streamCommitted {
-			streamCommitted = true
-			for _, chunk := range pendingChunks {
-				if err := helper.ResponseChunkData(c, chunk.response, chunk.data); err != nil {
+			if len(prelude) < 2 && (streamResponse.Type == "response.created" || streamResponse.Type == "response.in_progress") {
+				prelude = append(prelude, preludeEvent{response: streamResponse, data: data})
+				return
+			}
+			committed = true
+			for _, event := range prelude {
+				if err := helper.ResponseChunkData(c, event.response, event.data); err != nil {
 					sr.Stop(err)
 					return
 				}
 			}
-			pendingChunks = nil
+			prelude = nil
 		}
 		if err := helper.ResponseChunkData(c, streamResponse, data); err != nil {
 			sr.Stop(err)
+			return
+		}
+		if (streamResponse.Type == "response.completed" || streamResponse.Type == "response.done") &&
+			streamResponse.Response != nil && info.StreamStatus.ResponseOutcome() == string(relaycommon.ResponseOutcomeCompleted) {
+			sr.Done()
 		}
 	})
-	if streamErr != nil {
-		return nil, streamErr
-	}
 
+	if retryErr != nil {
+		return nil, retryErr
+	}
 	common.SetContextKey(c, constant.ContextKeyResponseStreamStatus, info.StreamStatus)
 	info.StreamStatus.RequireTerminal()
 	return accumulator.Finish(), nil
@@ -142,10 +142,10 @@ func rewriteSGLangResponsesCreatedAt(info *relaycommon.RelayInfo, payload []byte
 	if info.GetChannelType() != constant.ChannelTypeSGLang {
 		return payload
 	}
-	if !gjson.GetBytes(payload, path).Exists() {
+	if !ojson.GetBytes(payload, path).Exists() {
 		return payload
 	}
-	patched, err := sjson.SetBytes(payload, path, int(createdAt))
+	patched, err := ojson.SetBytes(payload, path, int(createdAt))
 	if err != nil {
 		return payload
 	}

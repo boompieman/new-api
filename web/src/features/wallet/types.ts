@@ -39,10 +39,6 @@ export type PaymentResponse = ApiResponse<Record<string, unknown>> & {
   url?: string
 }
 export type StripePaymentResponse = ApiResponse<{ pay_link: string }>
-export type OenPaymentResponse = ApiResponse<{
-  pay_link: string
-  order_id?: string
-}>
 export interface ManualBankTransferDetails {
   order_id: string
   payment_amount: number
@@ -141,16 +137,12 @@ export interface TopupInfo {
   enable_online_topup: boolean
   /** Whether Stripe topup is enabled */
   enable_stripe_topup: boolean
-  /** Whether OEN Payment topup is enabled */
-  enable_oen_topup?: boolean
   /** Available payment methods */
   pay_methods: PaymentMethod[]
   /** Minimum topup amount for online topup */
   min_topup: number
   /** Minimum topup amount for Stripe */
   stripe_min_topup: number
-  /** Minimum topup amount for OEN Payment */
-  oen_min_topup?: number
   /** Preset amount options */
   amount_options: number[]
   /** Discount rates by amount */

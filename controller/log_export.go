@@ -3,7 +3,6 @@ package controller
 import (
 	"encoding/csv"
 	"fmt"
-	"io"
 	"net/http"
 	"strconv"
 	"strings"
@@ -46,146 +45,100 @@ var usageLogCSVHeaders = []string{
 	"other",
 }
 
-func parseLogExportQuery(c *gin.Context, userId *int) (model.LogExportQuery, error) {
-	query := model.LogExportQuery{
-		ModelName:         c.Query("model_name"),
-		Username:          c.Query("username"),
-		TokenName:         c.Query("token_name"),
-		Group:             c.Query("group"),
-		RequestId:         c.Query("request_id"),
-		UpstreamRequestId: c.Query("upstream_request_id"),
-		UserId:            userId,
-	}
-
-	var err error
-	if query.LogType, err = parseOptionalLogExportInt(c, "type"); err != nil {
-		return query, err
-	}
-	if query.Channel, err = parseOptionalLogExportInt(c, "channel"); err != nil {
-		return query, err
-	}
-	if query.StartTimestamp, err = parseRequiredLogExportTimestamp(c, "start_timestamp"); err != nil {
-		return query, err
-	}
-	if query.EndTimestamp, err = parseRequiredLogExportTimestamp(c, "end_timestamp"); err != nil {
-		return query, err
-	}
-	if query.StartTimestamp > query.EndTimestamp {
-		return query, fmt.Errorf("start_timestamp must not be after end_timestamp")
-	}
-	return query, nil
+func ExportAllLogsCSV(c *gin.Context) {
+	exportLogs(c, true, true)
 }
 
-func parseOptionalLogExportInt(c *gin.Context, key string) (int, error) {
-	value := c.Query(key)
-	if value == "" {
-		return 0, nil
-	}
-	parsed, err := strconv.Atoi(value)
-	if err != nil {
-		return 0, fmt.Errorf("%s must be an integer", key)
-	}
-	return parsed, nil
+func ExportUserLogsCSV(c *gin.Context) {
+	exportLogs(c, false, true)
 }
 
-func parseRequiredLogExportTimestamp(c *gin.Context, key string) (int64, error) {
-	value := c.Query(key)
-	if value == "" {
-		return 0, fmt.Errorf("%s is required", key)
+func validateCSVQuery(c *gin.Context, filter model.LogFilter, all bool) error {
+	for _, key := range []string{"type", "channel"} {
+		if !all && key == "channel" {
+			continue
+		}
+		if value := c.Query(key); value != "" {
+			if _, err := strconv.Atoi(value); err != nil {
+				return fmt.Errorf("%s must be an integer", key)
+			}
+		}
 	}
-	parsed, err := strconv.ParseInt(value, 10, 64)
-	if err != nil || parsed <= 0 {
-		return 0, fmt.Errorf("%s must be a positive Unix timestamp", key)
+	if filter.StartTimestamp <= 0 || filter.EndTimestamp <= 0 {
+		return fmt.Errorf("start_timestamp and end_timestamp must be positive Unix timestamps")
 	}
-	return parsed, nil
+	if filter.StartTimestamp > filter.EndTimestamp {
+		return fmt.Errorf("start_timestamp must not be after end_timestamp")
+	}
+	return nil
 }
 
-func ExportAllLogs(c *gin.Context) {
-	exportLogsCSV(c, nil)
-}
+// Start the download only after the query succeeds. An empty export still gets a header.
+func streamLogsCSV(c *gin.Context, filter model.LogFilter, all bool) {
+	writer := csv.NewWriter(c.Writer)
+	writer.UseCRLF = true
+	count := 0
+	start := func() error {
+		filename := fmt.Sprintf(
+			"usage-logs-%s-%s.csv",
+			time.Unix(filter.StartTimestamp, 0).UTC().Format("20060102-1504"),
+			time.Unix(filter.EndTimestamp, 0).UTC().Format("20060102-1504"),
+		)
+		c.Header("Cache-Control", "no-store")
+		c.Header("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, filename))
+		c.Header("Content-Type", "text/csv; charset=utf-8")
+		c.Header("X-Accel-Buffering", "no")
+		c.Header("X-Content-Type-Options", "nosniff")
 
-func ExportUserLogs(c *gin.Context) {
-	userId := c.GetInt("id")
-	exportLogsCSV(c, &userId)
-}
-
-func exportLogsCSV(c *gin.Context, userId *int) {
-	query, err := parseLogExportQuery(c, userId)
-	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": err.Error()})
-		return
-	}
-
-	iterator, err := model.OpenLogExportIterator(c.Request.Context(), query)
-	if err != nil {
-		common.ApiError(c, err)
-		return
-	}
-	defer func() {
-		if closeErr := iterator.Close(); closeErr != nil {
-			logger.LogError(c.Request.Context(), "failed to close usage log export iterator: "+closeErr.Error())
+		if _, err := c.Writer.Write([]byte{0xef, 0xbb, 0xbf}); err != nil {
+			return err
 		}
-	}()
-
-	firstLog, err := iterator.Next()
-	if err != nil && err != io.EOF {
-		common.ApiError(c, err)
-		return
+		return writer.Write(usageLogCSVHeaders)
 	}
-
-	filename := fmt.Sprintf(
-		"usage-logs-%s-%s.csv",
-		time.Unix(query.StartTimestamp, 0).UTC().Format("20060102-1504"),
-		time.Unix(query.EndTimestamp, 0).UTC().Format("20060102-1504"),
-	)
-	c.Header("Cache-Control", "no-store")
-	c.Header("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, filename))
-	c.Header("Content-Type", "text/csv; charset=utf-8")
-	c.Header("X-Accel-Buffering", "no")
-	c.Header("X-Content-Type-Options", "nosniff")
-
-	if _, err = c.Writer.Write([]byte{0xef, 0xbb, 0xbf}); err != nil {
-		return
-	}
-	csvWriter := csv.NewWriter(c.Writer)
-	csvWriter.UseCRLF = true
-	if err = csvWriter.Write(usageLogCSVHeaders); err != nil {
-		return
-	}
-
-	written := 0
-	if firstLog != nil {
-		if err = csvWriter.Write(usageLogCSVRecord(firstLog)); err != nil {
-			return
+	writeLog := func(log *model.Log) error {
+		if count == 0 {
+			if err := start(); err != nil {
+				return err
+			}
 		}
-		written++
-	}
-
-	for err != io.EOF {
-		log, nextErr := iterator.Next()
-		if nextErr == io.EOF {
-			break
+		if err := writer.Write(usageLogCSVRecord(log)); err != nil {
+			return err
 		}
-		if nextErr != nil {
-			logger.LogError(c.Request.Context(), "failed while streaming usage log export: "+nextErr.Error())
-			return
-		}
-		if err = csvWriter.Write(usageLogCSVRecord(log)); err != nil {
-			return
-		}
-		written++
-		if written%logExportFlushInterval == 0 {
-			csvWriter.Flush()
-			if err = csvWriter.Error(); err != nil {
-				return
+		count++
+		if count%logExportFlushInterval == 0 {
+			writer.Flush()
+			if err := writer.Error(); err != nil {
+				return err
 			}
 			c.Writer.Flush()
 		}
+		return nil
 	}
-
-	csvWriter.Flush()
-	if err = csvWriter.Error(); err != nil {
-		logger.LogError(c.Request.Context(), "failed to finish usage log CSV export: "+err.Error())
+	ctx := c.Request.Context()
+	var err error
+	if all {
+		err = model.StreamAllLogs(ctx, filter, c.GetInt("role"), writeLog)
+	} else {
+		err = model.StreamUserLogs(ctx, c.GetInt("id"), filter, writeLog)
+	}
+	if ctx.Err() != nil {
+		return
+	}
+	if err == nil && count == 0 {
+		err = start()
+	}
+	if err == nil {
+		writer.Flush()
+		err = writer.Error()
+	}
+	if err != nil {
+		logger.LogError(ctx, "failed to export usage log CSV: "+err.Error())
+		if !c.Writer.Written() {
+			common.ApiErrorT(c, "Failed to export logs")
+			return
+		}
+		// A truncated CSV cannot carry a JSON error trailer.
+		panic(http.ErrAbortHandler)
 	}
 }
 

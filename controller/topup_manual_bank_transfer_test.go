@@ -3,6 +3,7 @@ package controller
 import (
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 
@@ -11,13 +12,33 @@ import (
 	"github.com/QuantumNous/new-api/setting/operation_setting"
 
 	"github.com/gin-gonic/gin"
-	"github.com/glebarez/sqlite"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
 )
 
 func TestCreateManualBankTransferTopUpWaitsForAdminCompletionBeforeCreditingQuota(t *testing.T) {
+	for _, tc := range []struct {
+		kind, env string
+		typ       common.DatabaseType
+	}{
+		{"sqlite", "", common.DatabaseTypeSQLite},
+		{"mysql", "AUDIT_MYSQL_DSN", common.DatabaseTypeMySQL},
+		{"postgres", "AUDIT_POSTGRES_DSN", common.DatabaseTypePostgreSQL},
+	} {
+		t.Run(tc.kind, func(t *testing.T) {
+			dsn := os.Getenv(tc.env)
+			if tc.env != "" && dsn == "" {
+				t.Skip(tc.env + " is not configured")
+			}
+			db, _ := newAuditTestDatabase(t, tc.kind, dsn)
+			checkManualBankTransfer(t, db, tc.typ)
+		})
+	}
+}
+
+func checkManualBankTransfer(t *testing.T, db *gorm.DB, typ common.DatabaseType) {
+	t.Helper()
 	oldDB := model.DB
 	oldLogDB := model.LOG_DB
 	oldMainDatabaseType := common.MainDatabaseType()
@@ -30,12 +51,9 @@ func TestCreateManualBankTransferTopUpWaitsForAdminCompletionBeforeCreditingQuot
 	oldPaymentSetting := *operation_setting.GetPaymentSetting()
 	oldTransferConfig := *operation_setting.GetManualBankTransferConfig()
 
-	db, err := gorm.Open(sqlite.Open("file:manual-bank-transfer?mode=memory&cache=shared"), &gorm.Config{})
-	require.NoError(t, err)
-	require.NoError(t, db.AutoMigrate(&model.User{}, &model.TopUp{}))
+	require.NoError(t, db.AutoMigrate(&model.User{}, &model.TopUp{}, &model.Log{}))
 	model.DB = db
-	common.SetMainDatabaseType(common.DatabaseTypeSQLite)
-	common.SetLogDatabaseType(common.DatabaseTypeSQLite)
+	common.SetDatabaseTypes(typ, typ)
 	t.Setenv("LOG_SQL_DSN", "")
 	require.NoError(t, model.InitLogDB())
 	common.QuotaPerUnit = 500000

@@ -18,7 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { ChevronDownIcon } from 'lucide-react'
 import * as React from 'react'
-import { enUS, fr, ja, ru, vi, zhCN } from 'react-day-picker/locale'
+import { enUS, fr, ja, ru, vi, zhCN, zhTW } from 'react-day-picker/locale'
 import { useTranslation } from 'react-i18next'
 
 import { Button } from '@/components/ui/button'
@@ -34,7 +34,8 @@ import { cn } from '@/lib/utils'
 
 const calendarLocales = {
   en: enUS,
-  zh: zhCN,
+  zhCN,
+  zhTW,
   fr,
   ru,
   ja,
@@ -42,7 +43,7 @@ const calendarLocales = {
 } as const
 
 interface DateTimePickerProps {
-  id?: string
+  triggerId?: string
   value?: Date
   onChange?: (date: Date | undefined) => void
   placeholder?: string
@@ -51,7 +52,7 @@ interface DateTimePickerProps {
 }
 
 export function DateTimePicker({
-  id,
+  triggerId,
   value,
   onChange,
   placeholder,
@@ -62,27 +63,23 @@ export function DateTimePicker({
   const placeholderText = placeholder ?? t('Select date')
   const calendarLocale =
     calendarLocales[i18n.language as keyof typeof calendarLocales] ?? enUS
-  const currentYear = new Date().getFullYear()
+  const [currentYear] = React.useState(() => new Date().getFullYear())
   const [open, setOpen] = React.useState(false)
   const [date, setDate] = React.useState<Date | undefined>(value)
   const [month, setMonth] = React.useState<Date | undefined>(value)
-  const [time, setTime] = React.useState<string>('00:00')
-
-  React.useEffect(() => {
+  const [previousValue, setPreviousValue] = React.useState(value)
+  if (value !== previousValue) {
+    setPreviousValue(value)
     setDate(value)
     setMonth(value)
-    if (value) {
-      const hours = value.getHours().toString().padStart(2, '0')
-      const minutes = value.getMinutes().toString().padStart(2, '0')
-      setTime(`${hours}:${minutes}`)
-    }
-  }, [value])
+  }
+  const time = date ? dayjs(date).format('HH:mm:ss') : '00:00:00'
 
   const handleDateSelect = (selectedDate: Date | undefined) => {
     if (selectedDate) {
-      const [hours, minutes] = time.split(':').map(Number)
+      const [hours, minutes, seconds = 0] = time.split(':').map(Number)
       const newDate = new Date(selectedDate)
-      newDate.setHours(hours, minutes, 0, 0)
+      newDate.setHours(hours, minutes, seconds, 0)
       setDate(newDate)
       setMonth(newDate)
       onChange?.(newDate)
@@ -96,12 +93,15 @@ export function DateTimePicker({
 
   const handleTimeChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const newTime = e.target.value
-    setTime(newTime)
+    // The browser reports an emptied or half-cleared field as ''. Keep the
+    // current time: the field shows it again and no invalid date goes out.
+    if (!newTime) return
 
     if (date) {
-      const [hours, minutes] = newTime.split(':').map(Number)
+      // A browser may omit :00 seconds from the value.
+      const [hours, minutes, seconds = 0] = newTime.split(':').map(Number)
       const newDate = new Date(date)
-      newDate.setHours(hours, minutes, 0, 0)
+      newDate.setHours(hours, minutes, seconds, 0)
       setDate(newDate)
       onChange?.(newDate)
     }
@@ -110,7 +110,6 @@ export function DateTimePicker({
   const handleClear = () => {
     setDate(undefined)
     setMonth(undefined)
-    setTime('00:00')
     onChange?.(undefined)
   }
 
@@ -120,7 +119,7 @@ export function DateTimePicker({
         <PopoverTrigger
           render={
             <Button
-              id={id}
+              id={triggerId}
               variant='outline'
               aria-invalid={ariaInvalid}
               className={cn(
@@ -148,10 +147,12 @@ export function DateTimePicker({
         </PopoverContent>
       </Popover>
       <Input
-        id={id ? `${id}-time` : undefined}
+        id={triggerId ? `${triggerId}-time` : undefined}
         type='time'
+        step={1}
         aria-invalid={ariaInvalid}
         value={time}
+        aria-label={t('Time')}
         onChange={handleTimeChange}
         className='w-32 appearance-none [&::-webkit-calendar-picker-indicator]:hidden [&::-webkit-calendar-picker-indicator]:appearance-none'
         disabled={!date}

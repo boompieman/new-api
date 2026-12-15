@@ -24,6 +24,8 @@ import { beforeAll, beforeEach, describe, expect, test, vi } from 'vitest'
 import { exportUsageLogs } from '../../api'
 import { ExportLogsDialog } from '../dialogs/export-logs-dialog'
 
+vi.mock('@/hooks/use-status', () => ({ useStatus: () => ({ status: null }) }))
+
 vi.mock('../../api', () => ({
   exportUsageLogs: vi.fn(),
 }))

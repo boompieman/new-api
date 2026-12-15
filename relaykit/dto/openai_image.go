@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"net/http"
 	"reflect"
-	"strings"
 
 	kitutil "github.com/QuantumNous/new-api/relaykit/relayconvert/kitutil"
 	"github.com/QuantumNous/new-api/relaykit/types"
@@ -41,6 +40,11 @@ type ImageRequest struct {
 	Images            json.RawMessage `json:"images,omitempty"`
 	Mask              json.RawMessage `json:"mask,omitempty"`
 	InputFidelity     json.RawMessage `json:"input_fidelity,omitempty"`
+	Complexity        json.RawMessage `json:"complexity,omitempty"`
+	Markup            json.RawMessage `json:"markup,omitempty"`
+	Svg               json.RawMessage `json:"svg,omitempty"`
+	FrameCount        json.RawMessage `json:"frame_count,omitempty"`
+	FrameDurationMs   json.RawMessage `json:"frame_duration_ms,omitempty"`
 	Watermark         *bool           `json:"watermark,omitempty"`
 	// zhipu 4v
 	WatermarkEnabled json.RawMessage `json:"watermark_enabled,omitempty"`
@@ -165,31 +169,6 @@ func (i *ImageRequest) GetTokenCountMeta() *types.TokenCountMeta {
 	if i.N != nil && *i.N > 0 {
 		imageN = *i.N
 	}
-	imagePriceRatio := i.legacyDallePriceRatio()
-	additionalPrice := 0.0
-	if strings.HasPrefix(i.Model, "x-ai/grok-imagine-image-2.0") || strings.HasPrefix(i.Model, "grok-imagine-image-2.0") {
-		sizeRatio, qualityRatio := 1.0, 1.0
-		resolution := "1k"
-		if raw, ok := i.Extra["resolution"]; ok {
-			_ = kitutil.Unmarshal(raw, &resolution)
-		}
-		if resolution == "2k" {
-			sizeRatio = 1.5
-		}
-		if i.Quality == "medium" {
-			qualityRatio = 1.5
-			if resolution == "2k" {
-				// 2K/Medium is $0.08, not the product of the two $0.06 tiers.
-				sizeRatio = 2
-				qualityRatio = 1
-			}
-		}
-		imagePriceRatio = sizeRatio * qualityRatio
-		var inputReferences []json.RawMessage
-		if raw, ok := i.Extra["input_references"]; ok && kitutil.Unmarshal(raw, &inputReferences) == nil {
-			additionalPrice = float64(len(inputReferences)) * 0.01
-		}
-	}
 
 	// Keep n separate from ImagePriceRatio so size/quality and count remain
 	// independent billing dimensions. Fixed-price pre-consume stores this on
@@ -197,9 +176,8 @@ func (i *ImageRequest) GetTokenCountMeta() *types.TokenCountMeta {
 	return &types.TokenCountMeta{
 		CombineText:     i.Prompt,
 		MaxTokens:       1584,
-		ImagePriceRatio: imagePriceRatio,
+		ImagePriceRatio: i.legacyDallePriceRatio(),
 		BillingRatios:   map[string]float64{"n": float64(imageN)},
-		AdditionalPrice: additionalPrice,
 	}
 }
 
