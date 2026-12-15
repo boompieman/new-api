@@ -21,7 +21,6 @@ import { describe, expect, test } from 'vitest'
 import { PAYMENT_TYPES } from '../constants'
 import {
   dispatchSelectedPayment,
-  isOenPayment,
   isManualBankTransferPayment,
   isStripePayment,
   isWaffoPayment,
@@ -35,8 +34,6 @@ describe('payment type classification', () => {
     expect(isWaffoPancakePayment(PAYMENT_TYPES.WAFFO_PANCAKE)).toBe(true)
     expect(isWaffoPancakePayment(PAYMENT_TYPES.WAFFO)).toBe(false)
     expect(isStripePayment(PAYMENT_TYPES.STRIPE)).toBe(true)
-    expect(isOenPayment(PAYMENT_TYPES.OEN)).toBe(true)
-    expect(isOenPayment(PAYMENT_TYPES.STRIPE)).toBe(false)
     expect(
       isManualBankTransferPayment(PAYMENT_TYPES.MANUAL_BANK_TRANSFER)
     ).toBe(true)

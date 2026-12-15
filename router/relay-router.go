@@ -8,7 +8,6 @@ import (
 	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/relay"
 	"github.com/QuantumNous/new-api/relaykit/types"
-	"github.com/QuantumNous/new-api/service"
 
 	"github.com/gin-gonic/gin"
 )
@@ -69,19 +68,6 @@ func SetRelayRouter(router *gin.Engine) {
 	{
 		playgroundRouter.POST("/chat/completions", controller.Playground)
 	}
-	relayDecisionsRouter := router.Group("/api/alpha")
-	relayDecisionsRouter.Use(middleware.RouteTag("relay"))
-	relayDecisionsRouter.Use(middleware.SystemPerformanceCheck())
-	relayDecisionsRouter.Use(middleware.TokenAuth())
-	relayDecisionsRouter.Use(middleware.ModelRequestRateLimit())
-	{
-		httpRouter := relayDecisionsRouter.Group("")
-		httpRouter.Use(middleware.RequestContent(), middleware.Distribute())
-		httpRouter.POST("/decisions", func(c *gin.Context) {
-			controller.Relay(c, types.RelayFormatDecisions)
-		})
-	}
-
 	relayV1Router := router.Group("/v1")
 	relayV1Router.Use(middleware.RouteTag("relay"))
 	relayV1Router.Use(middleware.SystemPerformanceCheck())
@@ -92,37 +78,6 @@ func SetRelayRouter(router *gin.Engine) {
 		relayV1Router.GET("/responses", controller.ResponsesWebSocket)
 	}
 	relayV1Router.Use(middleware.ModelRequestRateLimit())
-	pinnacleRouter := router.Group("/v1/tools/pinnacle")
-	pinnacleRouter.Use(middleware.RouteTag("relay"))
-	pinnacleRouter.Use(middleware.SystemPerformanceCheck())
-	pinnacleRouter.Use(middleware.TokenAuth())
-	pinnacleRouter.Use(middleware.ModelRequestRateLimit())
-	{
-		pinnacleRouter.GET("/timezones", func(c *gin.Context) {
-			controller.RelayPinnacleTool(c, service.PinnacleEndpointTimezones)
-		})
-		pinnacleRouter.GET("/sport/list", func(c *gin.Context) {
-			controller.RelayPinnacleTool(c, service.PinnacleEndpointSportList)
-		})
-		pinnacleRouter.GET("/sport/leagues", func(c *gin.Context) {
-			controller.RelayPinnacleTool(c, service.PinnacleEndpointSportLeagues)
-		})
-		pinnacleRouter.GET("/sport/matches", func(c *gin.Context) {
-			controller.RelayPinnacleTool(c, service.PinnacleEndpointSportMatches)
-		})
-		pinnacleRouter.GET("/sport/matches/live", func(c *gin.Context) {
-			controller.RelayPinnacleTool(c, service.PinnacleEndpointLiveMatches)
-		})
-		pinnacleRouter.GET("/league/matches", func(c *gin.Context) {
-			controller.RelayPinnacleTool(c, service.PinnacleEndpointLeagueMatches)
-		})
-		pinnacleRouter.GET("/match/details", func(c *gin.Context) {
-			controller.RelayPinnacleTool(c, service.PinnacleEndpointMatchDetails)
-		})
-		pinnacleRouter.GET("/match/odds", func(c *gin.Context) {
-			controller.RelayPinnacleTool(c, service.PinnacleEndpointMatchOdds)
-		})
-	}
 	{
 		// WebSocket 路由（统一到 Relay）
 		wsRouter := relayV1Router.Group("")
@@ -134,7 +89,7 @@ func SetRelayRouter(router *gin.Engine) {
 	{
 		//http router
 		httpRouter := relayV1Router.Group("")
-		httpRouter.Use(middleware.RequestContent(), middleware.Distribute())
+		httpRouter.Use(middleware.Distribute())
 
 		// claude related routes
 		// TODO: /messages/count_tokens is disabled. The current controller.CountClaudeTokens
@@ -161,12 +116,12 @@ func SetRelayRouter(router *gin.Engine) {
 			controller.Relay(c, types.RelayFormatOpenAIAlphaSearch)
 		})
 
-		// TypeSafe / OpenRouter System One decisions
-		httpRouter.POST("/systemone", func(c *gin.Context) {
-			controller.Relay(c, types.RelayFormatDecisions)
+		// DeepSeek Search and Fetch API routes
+		httpRouter.POST("/tools/search", func(c *gin.Context) {
+			controller.Relay(c, types.RelayFormatDeepSeekTools)
 		})
-		httpRouter.POST("/alpha/decisions", func(c *gin.Context) {
-			controller.Relay(c, types.RelayFormatDecisions)
+		httpRouter.POST("/tools/fetch", func(c *gin.Context) {
+			controller.Relay(c, types.RelayFormatDeepSeekTools)
 		})
 
 		// image related routes. /images/generations and /images/edits are
@@ -215,7 +170,6 @@ func SetRelayRouter(router *gin.Engine) {
 		httpRouter.GET("/files", controller.RelayNotImplemented)
 		httpRouter.POST("/files", controller.RelayNotImplemented)
 		httpRouter.DELETE("/files/:id", controller.RelayNotImplemented)
-		httpRouter.GET("/files/:id", controller.RelayNotImplemented)
 		httpRouter.GET("/files/:id/content", controller.RelayNotImplemented)
 		httpRouter.POST("/fine-tunes", controller.RelayNotImplemented)
 		httpRouter.GET("/fine-tunes", controller.RelayNotImplemented)
@@ -246,11 +200,19 @@ func SetRelayRouter(router *gin.Engine) {
 			c.Abort()
 		}
 	})
+	// Veo's :predictLongRunning goes to the plugin route that declares it (the
+	// google plugin's POST /v1beta/models/:model) before this group's auth,
+	// rate limit and channel selection; without one it stays with the relay.
+	relayGeminiRouter.Use(func(c *gin.Context) {
+		if strings.HasSuffix(c.Request.URL.Path, ":predictLongRunning") {
+			defaultPluginDispatcher.dispatch(c)
+		}
+	})
 	relayGeminiRouter.Use(middleware.RouteTag("relay"))
 	relayGeminiRouter.Use(middleware.SystemPerformanceCheck())
 	relayGeminiRouter.Use(middleware.TokenAuth())
 	relayGeminiRouter.Use(middleware.ModelRequestRateLimit())
-	relayGeminiRouter.Use(middleware.RequestContent(), middleware.Distribute())
+	relayGeminiRouter.Use(middleware.Distribute())
 	{
 		// Gemini API 路径格式: /v1beta/models/{model_name}:{action}
 		relayGeminiRouter.POST("/models/*path", func(c *gin.Context) {

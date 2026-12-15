@@ -18,5 +18,7 @@ func TestLogExportRoutes(t *testing.T) {
 		routes[route.Method+" "+route.Path] = struct{}{}
 	}
 	assert.Contains(t, routes, http.MethodGet+" /api/log/export")
+	assert.Contains(t, routes, http.MethodGet+" /api/log/export/stream")
 	assert.Contains(t, routes, http.MethodGet+" /api/log/self/export")
+	assert.Contains(t, routes, http.MethodGet+" /api/log/self/export/stream")
 }

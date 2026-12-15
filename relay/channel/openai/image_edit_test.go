@@ -2,7 +2,6 @@ package openai
 
 import (
 	"bytes"
-	"encoding/json"
 	"io"
 	"mime/multipart"
 	"net/http"
@@ -35,6 +34,13 @@ func TestConvertImageEditRequestMultipart(t *testing.T) {
 		require.NoError(t, err)
 		_, err = part.Write([]byte("fake image"))
 		require.NoError(t, err)
+		require.NoError(t, writer.WriteField("complexity", "low"))
+		for _, name := range []string{"mask", "markup"} {
+			part, err := writer.CreateFormFile(name, name+".png")
+			require.NoError(t, err)
+			_, err = part.Write([]byte("fake " + name))
+			require.NoError(t, err)
+		}
 		require.NoError(t, writer.Close())
 
 		c, _ := gin.CreateTestContext(httptest.NewRecorder())
@@ -67,6 +73,9 @@ func TestConvertImageEditRequestMultipart(t *testing.T) {
 		require.Equal(t, "true", replayedRequest.PostForm.Get("stream"))
 		require.Equal(t, "3", replayedRequest.PostForm.Get("partial_images"))
 		require.Len(t, replayedRequest.MultipartForm.File["image"], 1)
+		require.Equal(t, "low", replayedRequest.PostForm.Get("complexity"))
+		require.Len(t, replayedRequest.MultipartForm.File["mask"], 1)
+		require.Len(t, replayedRequest.MultipartForm.File["markup"], 1)
 
 		file, err := replayedRequest.MultipartForm.File["image"][0].Open()
 		require.NoError(t, err)
@@ -96,24 +105,4 @@ func TestConvertImageEditRequestMultipart(t *testing.T) {
 
 		convertAndReplay(t, c, prompt)
 	})
-}
-
-func TestConvertGrokImagineGenerationPreservesPricingParameters(t *testing.T) {
-	info := &relaycommon.RelayInfo{RelayMode: relayconstant.RelayModeImagesGenerations}
-	request := dto.ImageRequest{
-		Model:   "x-ai/grok-imagine-image-2.0",
-		Prompt:  "a cat",
-		Quality: "medium",
-		Extra: map[string]json.RawMessage{
-			"resolution":       json.RawMessage(`"2k"`),
-			"aspect_ratio":     json.RawMessage(`"16:9"`),
-			"input_references": json.RawMessage(`[{"url":"https://example.com/cat.png"}]`),
-		},
-	}
-
-	converted, err := (&Adaptor{}).ConvertImageRequest(nil, info, request)
-	require.NoError(t, err)
-	body, err := common.Marshal(converted)
-	require.NoError(t, err)
-	require.JSONEq(t, `{"model":"x-ai/grok-imagine-image-2.0","prompt":"a cat","quality":"medium","resolution":"2k","aspect_ratio":"16:9","input_references":[{"url":"https://example.com/cat.png"}]}`, string(body))
 }

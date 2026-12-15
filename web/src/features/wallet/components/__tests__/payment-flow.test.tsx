@@ -27,9 +27,9 @@ import zhTW from '@/i18n/locales/zh-TW.json'
 import type { PaymentMethod, TopupInfo } from '../../types'
 import { RechargeFormCard } from '../recharge-form-card'
 
-const OEN_METHOD: PaymentMethod = {
-  name: 'OEN Payment',
-  type: 'oen',
+const CARD_METHOD: PaymentMethod = {
+  name: 'Card Payment',
+  type: 'card',
   min_topup: 10,
 }
 
@@ -42,11 +42,9 @@ const MANUAL_BANK_TRANSFER_METHOD: PaymentMethod = {
 const TOPUP_INFO: TopupInfo = {
   enable_online_topup: true,
   enable_stripe_topup: false,
-  enable_oen_topup: true,
-  pay_methods: [OEN_METHOD],
+  pay_methods: [CARD_METHOD],
   min_topup: 10,
   stripe_min_topup: 10,
-  oen_min_topup: 10,
   amount_options: [10, 20],
   discount: {},
   enable_redemption: true,
@@ -123,18 +121,18 @@ describe('wallet payment flow', () => {
     const onSubmitPayment = vi.fn()
     await renderCard({ onPaymentMethodSelect, onSubmitPayment })
 
-    await user.click(screen.getByRole('button', { name: 'OEN Payment' }))
+    await user.click(screen.getByRole('button', { name: 'Card Payment' }))
 
-    expect(onPaymentMethodSelect).toHaveBeenCalledWith(OEN_METHOD)
+    expect(onPaymentMethodSelect).toHaveBeenCalledWith(CARD_METHOD)
     expect(onSubmitPayment).not.toHaveBeenCalled()
   })
 
   test('selected payment method exposes an explicit pay action', async () => {
     const user = userEvent.setup()
     const onSubmitPayment = vi.fn()
-    await renderCard({ selectedPaymentMethod: OEN_METHOD, onSubmitPayment })
+    await renderCard({ selectedPaymentMethod: CARD_METHOD, onSubmitPayment })
 
-    expect(screen.getByRole('button', { name: 'OEN Payment' })).toHaveAttribute(
+    expect(screen.getByRole('button', { name: 'Card Payment' })).toHaveAttribute(
       'aria-pressed',
       'true'
     )

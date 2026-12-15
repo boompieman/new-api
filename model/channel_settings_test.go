@@ -195,3 +195,15 @@ func TestInferencePresetSettingsAndDatabaseRoundTrip(t *testing.T) {
 		})
 	}
 }
+
+func TestXaiRejectsLegacyCredentialBundle(t *testing.T) {
+	ch := Channel{Type: constant.ChannelTypeXai, Key: ` {"access_token":"fixture","refresh_token":"fixture"}`}
+	key, _, err := ch.GetNextEnabledKey()
+	require.NotNil(t, err)
+	assert.Empty(t, key)
+	assert.NotContains(t, err.Error(), "fixture")
+	ch.Key = "plain-api-key"
+	key, _, err = ch.GetNextEnabledKey()
+	require.Nil(t, err)
+	assert.Equal(t, ch.Key, key)
+}

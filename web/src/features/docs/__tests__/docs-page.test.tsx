@@ -120,15 +120,6 @@ describe('documentation page structure', () => {
     expect(
       screen.getByRole('heading', { name: 'Integration checklist' })
     ).toBeInTheDocument()
-    expect(
-      screen.getByRole('heading', { name: 'Pinnacle sports data' })
-    ).toBeInTheDocument()
-    expect(
-      screen.getByText('$5 USD / 1,000', { exact: false })
-    ).toBeInTheDocument()
-    expect(
-      screen.getByText(/\/v1\/tools\/pinnacle\/sport\/leagues\?sport_id=1/)
-    ).toBeInTheDocument()
   })
 
   test('offers Python, TypeScript, and curl integration examples', async () => {

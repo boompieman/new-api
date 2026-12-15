@@ -25,17 +25,14 @@ import { handleServerError } from '@/lib/handle-server-error'
 import {
   calculateAmount,
   calculateStripeAmount,
-  calculateOenAmount,
   calculateWaffoAmount,
   calculateWaffoPancakeAmount,
   requestPayment,
   requestStripePayment,
-  requestOenPayment,
   isApiSuccess,
 } from '../api'
 import {
   isStripePayment,
-  isOenPayment,
   isWaffoPayment,
   isWaffoPancakePayment,
   submitPaymentForm,
@@ -51,7 +48,6 @@ type AmountCalculator = (request: AmountRequest) => Promise<AmountResponse>
 export interface PaymentAmountCalculators {
   regular: AmountCalculator
   stripe: AmountCalculator
-  oen: AmountCalculator
   waffo: AmountCalculator
   waffoPancake: AmountCalculator
 }
@@ -59,7 +55,6 @@ export interface PaymentAmountCalculators {
 const defaultPaymentAmountCalculators: PaymentAmountCalculators = {
   regular: calculateAmount,
   stripe: calculateStripeAmount,
-  oen: calculateOenAmount,
   waffo: calculateWaffoAmount,
   waffoPancake: calculateWaffoPancakeAmount,
 }
@@ -72,8 +67,6 @@ export async function requestPaymentAmount(
   let calculator = calculators.regular
   if (isStripePayment(paymentType)) {
     calculator = calculators.stripe
-  } else if (isOenPayment(paymentType)) {
-    calculator = calculators.oen
   } else if (isWaffoPayment(paymentType)) {
     calculator = calculators.waffo
   } else if (isWaffoPancakePayment(paymentType)) {
@@ -121,26 +114,17 @@ export function usePayment() {
         setProcessing(true)
 
         const isStripe = isStripePayment(paymentType)
-        const isOen = isOenPayment(paymentType)
         const amount = Math.floor(topupAmount)
 
-        let response
-        if (isStripe) {
-          response = await requestStripePayment({
-            amount,
-            payment_method: 'stripe',
-          })
-        } else if (isOen) {
-          response = await requestOenPayment({
-            amount,
-            payment_method: 'oen',
-          })
-        } else {
-          response = await requestPayment({
-            amount,
-            payment_method: paymentType,
-          })
-        }
+        const response = isStripe
+          ? await requestStripePayment({
+              amount,
+              payment_method: 'stripe',
+            })
+          : await requestPayment({
+              amount,
+              payment_method: paymentType,
+            })
 
         if (!isApiSuccess(response)) {
           handleServerError(response, i18next.t('Payment request failed'))
@@ -148,14 +132,14 @@ export function usePayment() {
         }
 
         // Handle Stripe payment
-        if ((isStripe || isOen) && response.data?.pay_link) {
+        if (isStripe && response.data?.pay_link) {
           window.open(response.data.pay_link as string, '_blank')
           toast.success(i18next.t('Redirecting to payment page...'))
           return true
         }
 
         // Handle non-Stripe payment
-        if (!isStripe && !isOen && response.data) {
+        if (!isStripe && response.data) {
           const url = (response as unknown as { url?: string }).url
           if (url) {
             submitPaymentForm(url, response.data)

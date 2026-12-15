@@ -23,7 +23,7 @@ import {
   Loader2,
   WalletCards,
 } from 'lucide-react'
-import { useState, useEffect } from 'react'
+import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Alert, AlertDescription } from '@/components/ui/alert'
@@ -127,17 +127,12 @@ export function RechargeFormCard({
   enableWaffoPancakeTopup,
 }: RechargeFormCardProps) {
   const { t } = useTranslation()
-  const [localAmount, setLocalAmount] = useState(topupAmount.toString())
-
-  useEffect(() => {
-    // Empty string must survive, otherwise the field can never be cleared
-    setLocalAmount((prev) =>
-      prev === '' && topupAmount === 0 ? prev : topupAmount.toString()
-    )
-  }, [topupAmount])
+  const [amountCleared, setAmountCleared] = useState(false)
+  const localAmount =
+    amountCleared && topupAmount === 0 ? '' : topupAmount.toString()
 
   const handleAmountChange = (value: string) => {
-    setLocalAmount(value)
+    setAmountCleared(value === '')
     const numValue = Number.parseInt(value) || 0
     if (numValue >= 0) {
       onTopupAmountChange(numValue)
@@ -150,7 +145,6 @@ export function RechargeFormCard({
   const hasConfigurableTopup =
     topupInfo?.enable_online_topup ||
     topupInfo?.enable_stripe_topup ||
-    topupInfo?.enable_oen_topup ||
     hasManualBankTransfer ||
     enableWaffoTopup ||
     enableWaffoPancakeTopup
